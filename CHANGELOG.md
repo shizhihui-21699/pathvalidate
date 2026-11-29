@@ -1,3 +1,16 @@
+<a id="v3.4.0"></a>
+# v3.4.0 (unreleased)
+
+## Fixes
+* Detect Windows reserved device names that were disguised by trailing spaces,
+  leading dots/spaces or an extension, which previously passed validation and
+  sanitization untouched (e.g. `"CON .txt"`, `"nul .tar.gz"`, `".NUL"`)
+* Add the Windows console pseudo-devices `"CONIN$"` and `"CONOUT$"` to the
+  reserved names
+* Preserve the extension (including compound extensions such as `.tar.gz`)
+  when truncating an over-long filename instead of dropping it; truncation
+  stays byte-accurate for the configured file system encoding
+
 <a id="v3.3.1"></a>
 # [v3.3.1](https://github.com/thombashi/pathvalidate/releases/tag/v3.3.1) - 2025-06-15
 

@@ -929,7 +929,9 @@ class Test_sanitize_filepath:
     @pytest.mark.parametrize(
         ["platform", "value"],
         [
-            ["windows", "CON \r"],
+            # an over-length path stays invalid after the entries are sanitized,
+            # because the total path length is not truncated
+            ["windows", "a" * 200 + "/" + "b" * 200],
         ],
     )
     def test_exception_invalid_after_sanitize(self, platform, value):
@@ -941,7 +943,7 @@ class Test_sanitize_filepath:
         )
         with pytest.raises(ValidationError) as e:
             sanitize_filepath(value, platform=platform, validate_after_sanitize=True)
-        assert e.value.reason == ErrorReason.INVALID_AFTER_SANITIZE
+        assert e.value.reason == ErrorReason.INVALID_LENGTH
 
     @pytest.mark.parametrize(
         ["value", "expected"],

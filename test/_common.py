@@ -81,10 +81,14 @@ WIN_RESERVED_FILE_NAMES = [
     "prn",
     "AUX",
     "aux",
-    "CLOCK$",
-    "clock$",
     "NUL",
     "nul",
+    "CONIN$",
+    "conin$",
+    "CONOUT$",
+    "conout$",
+    "CLOCK$",
+    "clock$",
 ] + [
     f"{name:s}{num}"
     for name, num in product(

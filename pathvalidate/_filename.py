@@ -12,7 +12,13 @@ from re import Pattern
 from typing import Final, Optional
 
 from ._base import AbstractSanitizer, AbstractValidator, BaseFile, BaseValidator
-from ._common import findall_to_str, is_nt_abspath, to_str, truncate_str, validate_pathtype
+from ._common import (
+    findall_to_str,
+    is_nt_abspath,
+    to_str,
+    truncate_filename_str,
+    validate_pathtype,
+)
 from ._const import DEFAULT_MIN_LEN, INVALID_CHAR_ERR_MSG_TMPL, Platform
 from ._types import PathType, PlatformType
 from .error import ErrorAttrKey, ErrorReason, InvalidCharError, ValidationError
@@ -77,7 +83,16 @@ class FileNameSanitizer(AbstractSanitizer):
             raise
 
         sanitized_filename = self._sanitize_regexp.sub(replacement_text, str(value))
-        sanitized_filename = truncate_str(sanitized_filename, self._fs_encoding, self.max_len)
+
+        if self._is_windows(include_universal=True):
+            # normalize before truncation and reserved-name checks so that
+            # names the Windows shell would silently rewrite (leading or
+            # trailing spaces, trailing periods) are handled explicitly
+            sanitized_filename = self._normalize_windows_filename(sanitized_filename)
+
+        sanitized_filename = truncate_filename_str(
+            sanitized_filename, self._fs_encoding, self.max_len
+        )
 
         try:
             self._validator.validate(sanitized_filename)
@@ -91,13 +106,9 @@ class FileNameSanitizer(AbstractSanitizer):
             elif e.reason == ErrorReason.INVALID_CHARACTER and self._is_windows(
                 include_universal=True
             ):
-                # Do not start a file or directory name with a space
-                sanitized_filename = sanitized_filename.lstrip(" ")
-
-                # Do not end a file or directory name with a space or a period
-                sanitized_filename = sanitized_filename.rstrip(" ")
-                if sanitized_filename not in (".", ".."):
-                    sanitized_filename = sanitized_filename.rstrip(" .")
+                # defensive: truncation or a replacement should never leave
+                # a name starting with a space or ending with a space/period
+                sanitized_filename = self._normalize_windows_filename(sanitized_filename)
             elif e.reason == ErrorReason.NULL_NAME:
                 sanitized_filename = self._null_value_handler(e)
 
@@ -116,6 +127,18 @@ class FileNameSanitizer(AbstractSanitizer):
 
         return sanitized_filename  # type: ignore
 
+    @staticmethod
+    def _normalize_windows_filename(filename: str) -> str:
+        # Do not start a file or directory name with a space
+        sanitized_filename = filename.lstrip(" ")
+
+        # Do not end a file or directory name with a space or a period
+        sanitized_filename = sanitized_filename.rstrip(" ")
+        if sanitized_filename not in (".", ".."):
+            sanitized_filename = sanitized_filename.rstrip(" .")
+
+        return sanitized_filename
+
     def _get_sanitize_regexp(self) -> Pattern[str]:
         if self._is_windows(include_universal=True):
             return _RE_INVALID_WIN_FILENAME
@@ -125,7 +148,7 @@ class FileNameSanitizer(AbstractSanitizer):
 
 class FileNameValidator(BaseValidator):
     _WINDOWS_RESERVED_FILE_NAMES: Final = (
-        ("CON", "PRN", "AUX", "CLOCK$", "NUL")
+        ("CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$", "CLOCK$")
         + tuple(f"{name:s}{num:d}" for name, num in itertools.product(("COM", "LPT"), range(0, 10)))
         + tuple(
             f"{name:s}{ssd:s}"
@@ -173,6 +196,29 @@ class FileNameValidator(BaseValidator):
             additional_reserved_names=additional_reserved_names,
             platform=platform,
         )
+
+    def _reserved_name_candidates(self, name: str) -> tuple[str, ...]:
+        if not self._is_windows(include_universal=True):
+            return super()._reserved_name_candidates(name)
+
+        # Windows treats a name as a reserved device when the part before
+        # the first dot, with leading and trailing spaces/periods removed,
+        # matches a reserved name (e.g. "CON .txt", "NUL .tar.gz",
+        # "CONIN$", ".NUL").
+        # Refer:
+        # https://learn.microsoft.com/en-us/windows/win32/fileio/naming-a-file
+        device_stem = name.lstrip(" .").split(".", 1)[0].rstrip(" .")
+        candidates = [device_stem] if device_stem else []
+
+        # keep the generic checks for additional (user defined) reserved
+        # names and names without an extension
+        root_name = self._extract_root_name(name)
+        base_name = posixpath.basename(name)
+        for candidate in (root_name, base_name):
+            if candidate and candidate not in candidates:
+                candidates.append(candidate)
+
+        return tuple(candidates)
 
     def validate(self, value: PathType) -> None:
         validate_pathtype(value, allow_whitespaces=not self._is_windows(include_universal=True))
@@ -324,7 +370,13 @@ def validate_filename(
         ValidationError (ErrorReason.RESERVED_NAME):
             If the ``filename`` equals the reserved name by OS.
             Windows reserved name is as follows:
-            ``"CON"``, ``"PRN"``, ``"AUX"``, ``"NUL"``, ``"COM[1-9]"``, ``"LPT[1-9]"``.
+            ``"CON"``, ``"PRN"``, ``"AUX"``, ``"NUL"``,
+            ``"CONIN$"``, ``"CONOUT$"``, ``"CLOCK$"``,
+            ``"COM[0-9]"``, ``"LPT[0-9]"``.
+            On Windows the match is made on the part of the name before the
+            first dot (the extension is ignored) after removing leading and
+            trailing spaces and periods, so e.g. ``"CON .txt"`` and
+            ``"NUL .tar.gz"`` are also treated as reserved names.
 
     Example:
         :ref:`example-validate-filename`
@@ -415,6 +467,9 @@ def sanitize_filename(
         max_len:
             Maximum byte length of the ``filename``.
             Truncate the name length if the ``filename`` length exceeds this value.
+            The length is measured in bytes of ``fs_encoding`` and, when the name
+            has an extension, the stem is shortened while the extension (including
+            compound extensions such as ``.tar.gz``) is preserved.
             Defaults to ``255``.
         fs_encoding:
             Filesystem encoding that is used to calculate the byte length of the filename.

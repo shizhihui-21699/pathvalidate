@@ -218,17 +218,20 @@ class BaseValidator(AbstractValidator):
         if not self._check_reserved:
             return
 
-        root_name = self.__extract_root_name(name)
-        base_name = os.path.basename(name)
-
-        for name in (root_name, base_name):
-            if self._is_reserved_keyword(name):
+        for reserved_candidate in self._reserved_name_candidates(name):
+            if self._is_reserved_keyword(reserved_candidate):
                 raise ReservedNameError(
-                    f"'{root_name}' is a reserved name",
+                    f"'{reserved_candidate}' is a reserved name",
                     reusable_name=False,
-                    reserved_name=root_name,
+                    reserved_name=reserved_candidate,
                     platform=self.platform,
                 )
+
+    def _reserved_name_candidates(self, name: str) -> tuple[str, ...]:
+        root_name = self._extract_root_name(name)
+        base_name = os.path.basename(name)
+
+        return (root_name, base_name)
 
     def _validate_max_len(self) -> None:
         if self.max_len < 1:
@@ -237,15 +240,15 @@ class BaseValidator(AbstractValidator):
         if self.min_len > self.max_len:
             raise ValueError("min_len must be lower than max_len")
 
-    @classmethod
-    def __extract_root_name(cls, path: str) -> str:
+    @staticmethod
+    def _extract_root_name(path: str) -> str:
         if path in (".", ".."):
             return path
 
-        if cls.__RE_REPEAD_DOT.search(path):
+        if BaseValidator.__RE_REPEAD_DOT.search(path):
             return path
 
-        match = cls.__RE_ROOT_NAME.match(os.path.basename(path))
+        match = BaseValidator.__RE_ROOT_NAME.match(os.path.basename(path))
         if match is None:
             return ""
 

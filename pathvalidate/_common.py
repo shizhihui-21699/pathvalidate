@@ -161,3 +161,43 @@ def truncate_str(text: str, encoding: str, max_bytes: int) -> str:
     str_bytes = str_bytes[:max_bytes]
     # last char might be malformed, ignore it
     return str_bytes.decode(encoding, "ignore")
+
+
+def _encoded_byte_size(text: str, encoding: str) -> int:
+    return len(text.encode(encoding))
+
+
+def truncate_filename_str(text: str, encoding: str, max_bytes: int) -> str:
+    """Truncate a filename to ``max_bytes`` bytes, keeping the extension.
+
+    The byte length is calculated with ``encoding`` so that the result
+    never exceeds the byte limit of the target file system. When the
+    filename is too long, the stem is shortened while the extension is
+    preserved whenever it fits. The extension is everything from the
+    first dot after the stem to the end of the name, so compound
+    extensions such as ``.tar.gz`` are kept intact. If the extension
+    alone does not fit within ``max_bytes`` bytes, or the name has no
+    extension, it is truncated as a plain string instead.
+    """
+
+    if max_bytes < 1 or _encoded_byte_size(text, encoding) <= max_bytes:
+        return text
+
+    dot_pos = text.find(".", 1)
+    # no extension (or a dot-file such as ".gitignore"): plain truncation
+    if dot_pos < 0:
+        return truncate_str(text, encoding, max_bytes)
+
+    stem, suffix = text[:dot_pos], text[dot_pos:]
+    suffix_byte_size = _encoded_byte_size(suffix, encoding)
+    if suffix_byte_size >= max_bytes:
+        # the extension alone does not fit: nothing can be preserved
+        return truncate_str(text, encoding, max_bytes)
+
+    truncated_stem = truncate_str(stem, encoding, max_bytes - suffix_byte_size)
+    if not truncated_stem:
+        # the stem could not hold a single character, fall back to a
+        # plain truncation so that the result is not an empty string
+        return truncate_str(text, encoding, max_bytes)
+
+    return truncated_stem + suffix
